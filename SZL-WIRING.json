@@ -1,0 +1,78 @@
+{
+  "schema": "szl.wiring.v1",
+  "repository": "szl-holdings/evidence-studio",
+  "classification": "PARTIAL",
+  "target": "WIRED",
+  "layers": {
+    "python_backend": {
+      "present": true,
+      "existing": [
+        "space/server.py",
+        "scripts/refresh_hub_spaces.py"
+      ]
+    },
+    "frontend_adapter": {
+      "present": true,
+      "existing": [
+        "Hugging Face Space UI"
+      ],
+      "requirements": [
+        "fail-closed source list",
+        "typed health/version display"
+      ]
+    },
+    "evidence_boundary": {
+      "present": true,
+      "existing": [
+        "packet schema",
+        "content_sha256 validation",
+        "hub inventory observation"
+      ]
+    },
+    "ci_operations": {
+      "present": true,
+      "existing": [
+        "Docker/Space runtime",
+        "refresh validation"
+      ]
+    }
+  },
+  "quartet": {
+    "python": true,
+    "frontend": true,
+    "lean": false,
+    "rust": false,
+    "coq": false,
+    "rationale": "Evidence Studio is a Python Space with a UI; evidence validation remains the governing boundary."
+  },
+  "hf_alignment": {
+    "mapping_status": "EXPLICIT_MAPPING_REQUIRED",
+    "candidate_assets": [
+      "SZLHOLDINGS/evidence-studio"
+    ],
+    "immutable_revision_required": true
+  },
+  "leader_study": [
+    {
+      "name": "Hugging Face Spaces",
+      "source": "https://huggingface.co/docs/hub/spaces",
+      "adoption": "Study Space runtime, revision, and health contracts."
+    },
+    {
+      "name": "OpenTelemetry",
+      "source": "https://opentelemetry.io/docs/",
+      "adoption": "Study trace-safe merge-sink observations."
+    },
+    {
+      "name": "Sigstore",
+      "source": "https://www.sigstore.dev/",
+      "adoption": "Study artifact identity and receipt verification."
+    }
+  ],
+  "acceptance": [
+    "validate JSON manifest",
+    "run hub inventory/schema validation",
+    "attach immutable GitHub/HF revision mapping"
+  ],
+  "rollback": "Delete manifest from branch."
+}
