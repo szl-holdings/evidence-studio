@@ -13,6 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+try:
+    from .calibration import validate_abstention_calibration
+except ImportError:
+    from calibration import validate_abstention_calibration
+
 HTML = Path(__file__).with_name("index.html")
 GENESIS = "0" * 64
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -102,7 +107,7 @@ def _blocked(packet: str, prev_hash: str, note: str) -> dict:
     return body
 
 
-def merge(packet: str, evidence: str, prev: str) -> dict:
+def merge(packet: str, evidence: str, prev: str, calibration: dict | None = None) -> dict:
     key = (packet or "").strip()
     src = KNOWN.get(key)
 
@@ -151,6 +156,8 @@ def merge(packet: str, evidence: str, prev: str) -> dict:
             "prev_hash": head,
             "note": "One writer. Source Space stays listed. Hash is tamper-evident, not a signature.",
         }
+        if calibration is not None:
+            body["abstention_calibration"] = calibration
         body["hash"] = _sha256(body)
         LEDGER.append(body)
         return body.copy()
@@ -277,7 +284,13 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             reject(400, "INVALID_JSON_OBJECT")
             return
-        rec = merge(data.get("packet", ""), data.get("evidence", ""), data.get("prev_hash", ""))
+        calibration = data.get("abstention_calibration")
+        if calibration is not None:
+            cal_ok, cal_reason = validate_abstention_calibration(calibration)
+            if not cal_ok:
+                reject(400, "INVALID_ABSTENTION_CALIBRATION: " + cal_reason)
+                return
+        rec = merge(data.get("packet", ""), data.get("evidence", ""), data.get("prev_hash", ""), calibration)
         self._send(200, json.dumps(rec).encode(), "application/json")
 
 
