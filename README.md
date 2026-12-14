@@ -68,6 +68,10 @@ Not a second flagship. Not live inference. BIND_AS_A11OY_PACKAGE.
 Source: [szl-holdings/evidence-studio](https://github.com/szl-holdings/evidence-studio).
 Hub writes go through Immune.
 
+## Scope and data boundary
+
+The excerpt does not establish a non-clinical scope; clinical status is UNKNOWN. The ledger is publicly readable, so confidential evidence must not be submitted. `GET /api/packets`, `/api/ledger`, and `/healthz` remain public.
+
 ## HTTP writer boundary
 
 The public page is a read-only catalog. Selecting a packet does not create a
@@ -100,3 +104,12 @@ ancestry are both checked before an accepted append. The HTTP contract and
 receipt hash format are unchanged; direct non-string ancestry also fails closed.
 
 Estate on Hugging Face: models, datasets and Spaces are published under the [SZLHOLDINGS](https://huggingface.co/SZLHOLDINGS) org.
+
+## What this is NOT
+
+- It is not live inference.
+- It is not a public write interface: the public page is a read-only catalog, and `POST /api/merge` is reserved for a trusted backend.
+- It is not a deletion mechanism for packet sources; packet sources stay listed.
+- It is not an observer of private Spaces: the public inventory reports `private_assets: NOT_OBSERVED`.
+- It is not a signed-receipt service: `POST /api/merge` returns an UNSIGNED-honest receipt.
+- It makes no claim that the standalone `evidence-studio` Space is running; that Space is absent from the Hub.
