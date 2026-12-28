@@ -27,7 +27,8 @@ Set `SZL_SNAPSHOT_FILE=/path/to/snapshot.json` to serve a validated export inste
 
 For a live collection run, provide `GITHUB_TOKEN` and `HF_TOKEN` through the
 runtime secret store and pass an operator-exported Cloudflare JSON file. The
-collector writes a new snapshot; it does not mutate an earlier one:
+collector requires a new filename on a filesystem with hard links. See the
+[snapshot input and recovery contract](artifacts/README.md) before collecting.
 
 ```bash
 szl-observatory collect artifacts/live-2026-11-15.json --cloudflare-export /secure/cloudflare-export.json

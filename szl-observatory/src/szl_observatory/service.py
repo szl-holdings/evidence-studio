@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from .models import Metric, MonetizationFunnel, Snapshot, X402State
 
@@ -88,3 +90,25 @@ def load_snapshot(path: Path | None = None) -> Snapshot:
 
 def snapshot_to_json(snapshot: Snapshot) -> str:
     return snapshot.model_dump_json(indent=2)
+
+
+def write_snapshot(path: Path, snapshot: Snapshot) -> None:
+    """Publish complete bytes once. Never replace an existing directory entry."""
+    content = snapshot_to_json(snapshot).encode("utf-8")
+    # Staging beside the destination keeps publication on one filesystem.
+    # The final hard link is atomic and refuses existing files, including symlinks.
+    tmp = NamedTemporaryFile(dir=path.parent, prefix=".observatory-", suffix=".tmp", delete=False)
+    try:
+        with tmp:
+            tmp.write(content)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.link(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    if os.name == "posix":
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
