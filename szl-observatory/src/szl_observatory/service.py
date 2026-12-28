@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from .models import Metric, MonetizationFunnel, Snapshot, X402State
@@ -13,8 +13,9 @@ def default_snapshot() -> Snapshot:
     them with authenticated exports from each provider and preserve the evidence URL.
     """
 
-    now = datetime.now(timezone.utc)
+    now = datetime.fromisoformat("2026-11-15T21:38:14.167095Z")
     return Snapshot(
+        preview=True,
         generated_at=now,
         metrics=[
             Metric(
@@ -46,17 +47,17 @@ def default_snapshot() -> Snapshot:
                 note="Reported operating baseline; reconcile exact dashboard window.",
             ),
             Metric(
-                name="settlements", value=0, unit="count", source="cloudflare",
-                observed_at=now, status="observed",
+                name="settlements", value=None, unit="count", source="cloudflare",
+                observed_at=now, status="unavailable",
                 evidence_url="https://a-11-oy.com",
-                note="Reported operating baseline; verify against settlement records.",
+                note="No verified settlement records in the preview.",
             ),
         ],
         monetization=MonetizationFunnel(
             payment_required=23800,
             authorized=None,
-            settled=0,
-            recognized_revenue_usd=0.0,
+            settled=None,
+            recognized_revenue_usd=None,
             observed_at=now,
             evidence_url="https://a-11-oy.com",
         ),
@@ -64,7 +65,7 @@ def default_snapshot() -> Snapshot:
             version="coinbase-v2",
             state="blocked",
             challenges=23800,
-            settlements=0,
+            settlements=None,
             failure_reason="Settlement wire compatibility must be verified against the live Coinbase x402 v2 payload format.",
             observed_at=now,
             evidence_url="https://a-11-oy.com",

@@ -10,7 +10,11 @@ def reconcile(snapshot: Snapshot) -> dict:
     for metric in snapshot.metrics:
         by_name.setdefault(metric.name, []).append(metric.model_dump(mode="json"))
     conflicts = []
-    for name, entries in by_name.items():
+    comparable: dict[tuple, list[dict]] = {}
+    for metric in snapshot.metrics:
+        key = (metric.name, metric.unit, metric.window_start, metric.window_end)
+        comparable.setdefault(key, []).append(metric.model_dump(mode="json"))
+    for (name, *_), entries in comparable.items():
         values = {entry["value"] for entry in entries if entry["status"] != "unavailable"}
         if len(values) > 1:
             conflicts.append({"metric": name, "values": sorted(values, key=str), "entries": entries})

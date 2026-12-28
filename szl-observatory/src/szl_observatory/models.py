@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 from typing import Literal
 
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
 
 class Metric(BaseModel):
     """One measured value with its source and measurement window."""
 
     name: str = Field(min_length=1)
-    value: float | int
+    value: float | int | None
     unit: str = Field(min_length=1)
     source: Literal["github", "huggingface", "cloudflare", "derived"]
     observed_at: datetime
@@ -19,6 +20,26 @@ class Metric(BaseModel):
     evidence_url: HttpUrl | None = None
     status: Literal["observed", "unavailable", "estimated"] = "observed"
     note: str | None = None
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def require_number(cls, value):
+        if value is not None and type(value) not in (int, float):
+            raise ValueError("metric value must be numeric or null")
+        if type(value) is float and not math.isfinite(value):
+            raise ValueError("metric must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def validate_observation(self):
+        if (self.status == "unavailable") != (self.value is None):
+            raise ValueError("unavailable metrics require null, other metrics require a number")
+        start, end = self.window_start, self.window_end
+        if (start is None) != (end is None):
+            raise ValueError("measurement windows require both boundaries")
+        if start is not None and not start < end <= self.observed_at:
+            raise ValueError("measurement window must be ordered and complete at observation")
+        return self
 
     @field_validator("observed_at", "window_start", "window_end")
     @classmethod
@@ -64,6 +85,7 @@ class Snapshot(BaseModel):
     """Cross-platform snapshot consumed by the API, frontend, and HF exports."""
 
     schema_version: Literal["szl.observatory.snapshot/v1"] = "szl.observatory.snapshot/v1"
+    preview: bool = Field(default=False, strict=True)
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     metrics: list[Metric] = Field(default_factory=list)
     monetization: MonetizationFunnel | None = None
