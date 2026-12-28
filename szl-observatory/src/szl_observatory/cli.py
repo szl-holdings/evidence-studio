@@ -13,6 +13,7 @@ from .models import Snapshot
 def main() -> None:
     parser = argparse.ArgumentParser(prog="szl-observatory")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("runtime-check", help="observe public deployment, pool and meter evidence")
     serve = sub.add_parser("serve", help="run the FastAPI service")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
@@ -22,6 +23,9 @@ def main() -> None:
     collect.add_argument("path", type=Path)
     collect.add_argument("--cloudflare-export", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "runtime-check":
+        from .runtime_check import run_check
+        raise SystemExit(run_check())
     if args.command == "serve":
         uvicorn.run("szl_observatory.api:app", host=args.host, port=args.port, reload=False)
     elif args.command == "export":
