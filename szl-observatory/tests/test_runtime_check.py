@@ -48,8 +48,9 @@ def fixture():
                      runtime_source_identity=dict(status="REPORTED", local_bytes_evidence="MEASURED",
                                                   source_revision=SOURCE, hf_revision=REV, runtime_boot_id="boot"),
                      storage=dict(mount_verified=True, persistence_required=True, required_mount="/data",
-                                  instance_id="disk", receipt_count=12, last_receipt_sequence=12,
-                                  chain_head="x")),
+                                  instance_id="store_" + "0" * 32, journal_mode="DELETE",
+                                  created_at=STAMP, receipt_count=12, last_receipt_sequence=12,
+                                  chain_head="3" * 64)),
         POOL: dict(schema_version="szl.compute-pool/v1", generated_at=STAMP, receipt_freshness_seconds=300,
                    counts=dict.fromkeys((*rc.STATES, "ready"), 1), nodes=[node]),
         ENERGY: dict(window_measured_jobs=2, running=True, operator_hold=False, computed_at=STAMP,
@@ -159,9 +160,9 @@ class RuntimeTests(unittest.TestCase):
             elif field == "sequence":
                 s["storage"].update(receipt_count=11, last_receipt_sequence=11)
             elif field == "chain":
-                s["storage"]["chain_head"] = "new"
+                s["storage"]["chain_head"] = "4" * 64
             else:
-                s["storage"]["instance_id"] = "other"
+                s["storage"]["instance_id"] = "store_" + "4" * 32
             self.assertEqual(replay(data, after)["status"], "HOLD", field)
 
     def test_identity_and_storage_independent(self):
@@ -209,6 +210,35 @@ class RuntimeTests(unittest.TestCase):
             data = fixture()
             data[ENERGY][key] = value
             self.assertEqual(replay(data)["status"], "HOLD")
+
+    def test_build_in_progress_preserves_serving_revision(self):
+        data = fixture()
+        data[rc.HUB]["runtime"]["stage"] = "RUNNING_APP_STARTING"
+        data[rc.HUB]["sha"] = "c" * 40
+        report = replay(data)
+        self.assertEqual(report["status"], "HOLD")
+        self.assertEqual(report["after"]["hub"], REV)
+        self.assertIn("after.hub:not_running", report["issues"])
+        self.assertIn("after.hub:revision_mismatch", report["issues"])
+
+    def test_receipt_gap_is_valid_but_sequence_rollback_is_not(self):
+        data = fixture()
+        data[SERIES]["storage"]["last_receipt_sequence"] = 26
+        self.assertEqual(replay(data)["status"], "OBSERVED")
+        after = copy.deepcopy(data)
+        after[SERIES]["storage"]["last_receipt_sequence"] = 25
+        self.assertIn("storage:inconsistent_chain", replay(data, after)["issues"])
+
+    def test_http_and_shape_failures_stay_bounded(self):
+        for bad in (None, [], {}, rc.HTTPError("url", 429, "secret-text", {}, None)):
+            data = fixture()
+            data[rc.HUB] = bad
+            report = replay(data)
+            self.assertEqual(report["status"], "HOLD")
+            self.assertNotIn("secret-text", json.dumps(report))
+        self.assertIn("before.hub:http_429", report["issues"])
+        with self.assertRaises(ValueError):
+            rc._unique([("id", 1), ("id", 2)])
 
     def test_cli_exit_code(self):
         for status, code in (("OBSERVED", 0), ("HOLD", 2)):

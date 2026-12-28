@@ -123,7 +123,8 @@ def _pool(data, now):
         if node["ready"]:
             _require(proof["verified"] is True and proof["bounded"] is True and proof["fresh"] is True
                      and proof["evidence_class"] == "MEASURED" and _hex(proof["receipt_sha256"], 64)
-                     and _hex(proof["model_digest_sha256"], 64) and isinstance(proof["model_id"], str) and proof["model_id"].strip()
+                     and _hex(proof["model_digest_sha256"], 64)
+                     and isinstance(proof["model_id"], str) and proof["model_id"].strip()
                      and -30 <= _age(proof["observed_at"], now) <= ttl)
         for name in STATES[:level + 1]:
             totals[name] += 1
@@ -142,9 +143,11 @@ def _series(s, source, revision, now):
              and identity["hf_revision"] == revision and isinstance(s["runtime_boot_id"], str) and s["runtime_boot_id"].strip()
              and identity["runtime_boot_id"] == s["runtime_boot_id"]
              and db["mount_verified"] is True and db["persistence_required"] is True
-             and db["required_mount"] == "/data" and isinstance(db["instance_id"], str) and db["instance_id"].strip()
+             and db["required_mount"] == "/data" and db["journal_mode"] == "DELETE"
+             and re.fullmatch(r"store_[a-f0-9]{32}", db["instance_id"])
+             and _age(db["created_at"], now) >= 0
              and _integer(db["receipt_count"], 1) and _integer(db["last_receipt_sequence"], 1)
-             and db["last_receipt_sequence"] == db["receipt_count"] and isinstance(db["chain_head"], str) and db["chain_head"].strip())
+             and db["last_receipt_sequence"] >= db["receipt_count"] and _hex(db["chain_head"], 64))
     return s["runtime_boot_id"], db["instance_id"]
 
 
@@ -229,14 +232,22 @@ def observe(get=None, clock=None):
         _require(_hex(sha))
         return sha
 
-    def hub():
+    def hub(label, sample):
         data = get(HUB)
-        _require(_hex(data["sha"]) and data["runtime"]["stage"] == "RUNNING"
-                 and data["runtime"]["sha"] == data["sha"])
-        return data["sha"]
+        stage = data["runtime"]["stage"]
+        sample["stage"] = stage if stage in (
+            "RUNNING", "RUNNING_APP_STARTING", "RUNNING_BUILDING", "BUILDING",
+            "APP_STARTING", "PAUSED", "SLEEPING", "RUNTIME_ERROR", "BUILD_ERROR"
+        ) else "UNKNOWN"
+        if stage != "RUNNING":
+            issues.append(label + ".hub:not_running")
+        _require(_hex(data["sha"]) and _hex(data["runtime"]["sha"]))
+        if data["runtime"]["sha"] != data["sha"]:
+            issues.append(label + ".hub:revision_mismatch")
+        return data["runtime"]["sha"]
 
     def sample(label, data):
-        data["hub"] = check(label + ".hub", hub)
+        data["hub"] = check(label + ".hub", lambda: hub(label, data))
         data["space"] = check(label + ".space", lambda: revision(SPACE + "/api/build-info", True))
         data["site"] = check(label + ".site", lambda: revision(SITE + "/api/build-info", True))
         writer = check(label + ".storage", lambda: _writer(get(API + "/storage/status")))
@@ -254,6 +265,8 @@ def observe(get=None, clock=None):
     if run is not None:
         run_id, attempt = run["id"], run["run_attempt"]
         report.update(run_id=run_id, run_attempt=attempt, run_source=run["head_sha"])
+        outcome = run["conclusion"]
+        report["publisher"] = outcome if outcome in ("success", "failure", "cancelled", "skipped") else "unknown"
         if run["head_sha"] != before["main"]:
             issues.append("publisher:source_mismatch")
         if run["status"] != "completed" or run["conclusion"] != "success":
@@ -287,13 +300,16 @@ def observe(get=None, clock=None):
                 if reason in ("GITHUB_READ_RATE_LIMITED", "RUNTIME_IDENTITY_NOT_VERIFIED",
                               "RUNTIME_PUBLISHER_RUN_MISMATCH", "RUNTIME_IDENTITY_UNAVAILABLE"):
                     issues.append(f"{name}.identity:{reason}")
-            bindings.append(check(name + ".identity", lambda: _series(series, rev["main"], rev["hub"], now)))
+                    continue
+            bindings.append(check(name + ".identity", lambda: _series(series, rev["space"], rev["hub"], now)))
     if len(bindings) == 2 and all(bindings):
         if bindings[0] != bindings[1]:
             issues.append("runtime:boot_or_store_changed")
         start, end = first["storage"], last["storage"]
-        if (end["receipt_count"] < start["receipt_count"] or
-                (end["receipt_count"] == start["receipt_count"] and end["chain_head"] != start["chain_head"])):
+        if (end["receipt_count"] < start["receipt_count"]
+                or end["last_receipt_sequence"] < start["last_receipt_sequence"]
+                or ((end["last_receipt_sequence"] == start["last_receipt_sequence"])
+                    != (end["chain_head"] == start["chain_head"]))):
             issues.append("storage:inconsistent_chain")
     if pool is not None:
         counts = report["pool"] = check("pool", lambda: _pool(pool, now))
