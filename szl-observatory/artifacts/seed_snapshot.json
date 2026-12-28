@@ -64,22 +64,22 @@
     },
     {
       "name": "settlements",
-      "value": 0,
+      "value": null,
       "unit": "count",
       "source": "cloudflare",
       "observed_at": "2026-11-15T21:38:14.167095Z",
       "window_start": null,
       "window_end": null,
       "evidence_url": "https://a-11-oy.com/",
-      "status": "observed",
-      "note": "Reported operating baseline; verify against settlement records."
+      "status": "unavailable",
+      "note": "No verified settlement records in the preview."
     }
   ],
   "monetization": {
     "payment_required": 23800,
     "authorized": null,
-    "settled": 0,
-    "recognized_revenue_usd": 0.0,
+    "settled": null,
+    "recognized_revenue_usd": null,
     "source": "cloudflare",
     "observed_at": "2026-11-15T21:38:14.167095Z",
     "evidence_url": "https://a-11-oy.com/"
@@ -90,7 +90,7 @@
     "state": "blocked",
     "challenges": 23800,
     "authorizations": null,
-    "settlements": 0,
+    "settlements": null,
     "failure_reason": "Settlement wire compatibility must be verified against the live Coinbase x402 v2 payload format.",
     "observed_at": "2026-11-15T21:38:14.167095Z",
     "evidence_url": "https://a-11-oy.com/"
@@ -99,5 +99,6 @@
     "https://github.com/szl-holdings",
     "https://huggingface.co/SZLHOLDINGS",
     "https://a-11-oy.com"
-  ]
+  ],
+  "preview": true
 }

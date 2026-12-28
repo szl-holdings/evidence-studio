@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -27,13 +28,22 @@ def create_app(snapshot: Snapshot | None = None) -> FastAPI:
         current = load_snapshot()
     receipt = make_receipt(current.model_dump(mode="json"))
 
+    # Fingerprint the exact response bytes, independent of receipt issuance.
+    snapshot_bytes = current.model_dump_json().encode("utf-8")
+    tag = '"' + hashlib.sha256(snapshot_bytes).hexdigest() + '"'
+    headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+
     @app.get("/healthz", response_model=HealthResponse)
     def healthz() -> HealthResponse:
         return HealthResponse(version=__version__, snapshot_generated_at=current.generated_at)
 
     @app.get("/api/v1/snapshot", response_model=Snapshot)
-    def get_snapshot() -> Snapshot:
-        return current
+    def get_snapshot(request: Request) -> Response:
+        validators = {value.strip().removeprefix("W/") for value in
+                      request.headers.get("if-none-match", "").split(",")}
+        if tag in validators or "*" in validators:
+            return Response(status_code=304, headers=headers)
+        return Response(snapshot_bytes, media_type="application/json", headers=headers)
 
     @app.get("/api/v1/metrics")
     def get_metrics(source: str | None = None) -> list[dict]:

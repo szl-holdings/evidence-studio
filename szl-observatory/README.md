@@ -44,3 +44,16 @@ szl-observatory collect artifacts/live-2026-11-15.json --cloudflare-export /secu
 The first release also includes receipt hashing (`szl_observatory.receipts`), conflict reporting (`szl_observatory.reconcile`), adapter contracts (`szl_observatory.adapters`), Docker packaging, and Hugging Face dataset/model card templates.
 
 Do not present seed values as live production analytics. The contract requires source, timestamp, status, and evidence URL for every metric.
+
+## Observation state
+
+The bundled snapshot is a dated preview. Unverified settlements and recognized
+revenue are unknown. An unavailable metric has a JSON null value. An observed
+zero is numeric. Convert old numeric placeholders for unavailable values to
+null before importing. A window needs both timezone-aware bounds and must end
+by the observation time. Reconciliation compares only like units and windows.
+
+The snapshot endpoint returns a private ETag over its exact bytes. Refresh
+revalidates the current snapshot. On a failed refresh the page keeps the last
+successful view in memory with a stale warning. Loading another export still
+requires starting the service with that snapshot.
