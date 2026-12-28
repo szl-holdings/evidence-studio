@@ -5,7 +5,7 @@ from pathlib import Path
 
 import uvicorn
 
-from .service import load_snapshot, snapshot_to_json
+from .service import load_snapshot, write_snapshot
 from .collectors import collect_github_org, collect_huggingface_org, load_cloudflare_export
 from .models import Snapshot
 
@@ -28,13 +28,28 @@ def main() -> None:
         raise SystemExit(run_check())
     if args.command == "serve":
         uvicorn.run("szl_observatory.api:app", host=args.host, port=args.port, reload=False)
-    elif args.command == "export":
-        args.path.write_text(snapshot_to_json(load_snapshot()), encoding="utf-8")
+        return
+
+    # Avoid provider requests when a destination is already occupied. Only
+    # write_snapshot's atomic create decides a race after this early check.
+    if args.path.exists() or args.path.is_symlink():
+        parser.error("destination already exists, choose a new snapshot path")
+    if args.command == "export":
+        snapshot = load_snapshot()
     else:
-        metrics = collect_github_org() + collect_huggingface_org() + load_cloudflare_export(args.cloudflare_export)
-        snapshot = Snapshot(metrics=metrics,
-                            provenance=["https://github.com/szl-holdings", "https://huggingface.co/SZLHOLDINGS", "https://dash.cloudflare.com/"])
-        args.path.write_text(snapshot_to_json(snapshot), encoding="utf-8")
+        try:
+            edge = load_cloudflare_export(args.cloudflare_export)
+        except ValueError:
+            parser.error("invalid Cloudflare export, expected unique count fields or nulls")
+        snapshot = Snapshot(
+            metrics=collect_github_org() + collect_huggingface_org() + edge,
+            provenance=["https://github.com/szl-holdings", "https://huggingface.co/SZLHOLDINGS",
+                        "https://dash.cloudflare.com/"],
+        )
+    try:
+        write_snapshot(args.path, snapshot)
+    except FileExistsError:
+        parser.error("destination already exists, choose a new snapshot path")
 
 
 if __name__ == "__main__":

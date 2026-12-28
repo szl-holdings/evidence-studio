@@ -106,19 +106,30 @@ def collect_huggingface_org(org: str = "SZLHOLDINGS", token: str | None = None) 
     return results
 
 
-def load_cloudflare_export(path: Path) -> list[Metric]:
-    """Normalize an operator-exported Cloudflare JSON object.
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate Cloudflare export field")
+    return result
 
-    Expected shape: ``{"metric_name": number, ...}``. The file itself is the
-    evidence boundary and must not contain tokens or authorization headers.
-    """
-    data = json.loads(path.read_text(encoding="utf-8"))
+
+def load_cloudflare_export(path: Path) -> list[Metric]:
+    """Read a flat JSON map of counts and nulls plus an optional evidence URL."""
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(data, dict):
         raise ValueError("Cloudflare export must be a JSON object")
+    evidence = data.pop("evidence_url", "https://dash.cloudflare.com/")
+    if not data or not isinstance(evidence, str):
+        raise ValueError("Cloudflare export requires measurements and a valid source")
     observed = datetime.now(timezone.utc)
-    evidence = str(data.pop("evidence_url", "https://dash.cloudflare.com/"))
-    return [
-        Metric(name=name, value=value, unit="count", source="cloudflare", observed_at=observed,
-               status="observed", evidence_url=evidence)
-        for name, value in data.items() if isinstance(value, (int, float)) and not isinstance(value, bool)
-    ]
+    result = []
+    for name, value in data.items():
+        if not name.strip() or name.strip() != name:
+            raise ValueError("invalid Cloudflare metric name")
+        if value is not None and (type(value) not in (int, float) or value < 0):
+            raise ValueError("Cloudflare counts must be nonnegative numbers or null")
+        result.append(Metric(
+            name=name, value=value, unit="count", source="cloudflare", observed_at=observed,
+            status="unavailable" if value is None else "observed", evidence_url=evidence,
+        ))
+    return result
