@@ -57,3 +57,27 @@ The snapshot endpoint returns a private ETag over its exact bytes. Refresh
 revalidates the current snapshot. On a failed refresh the page keeps the last
 successful view in memory with a stale warning. Loading another export still
 requires starting the service with that snapshot.
+
+## Check the running A11oy release
+
+Run `szl-observatory runtime-check` to print one JSON observation on stdout.
+Exit 2 means `HOLD`. Inspect `issues`, the two revision samples and the job
+results. Exit 0 means `OBSERVED` for this sample only. Both outcomes set
+`execution_authorized` to false. This command cannot deploy, approve a plan,
+sign evidence or send inference requests.
+
+The check makes anonymous GET requests to fixed public endpoints. It samples
+main, the canonical Space, the public site, storage and the applicable publisher
+on both sides of collection. Only inactive, skipped workflow completion triggers
+are ignored. A missing job, skipped required step, incomplete list, mixed attempt,
+rate limit, source change or change of writer or boot holds the observation.
+The publisher lookup covers the latest 25 runs and at most 100 jobs for one
+attempt. A verification-only run must still pass the execution, parity and final
+source checks. The command never substitutes an older green run for a failed one.
+
+Pool counts are cumulative. A qualified node can be ready without serving.
+The check requires at least one serving node and a fresh measured energy window.
+It does not establish which GPU served a request, independently verify a receipt
+signature or attribute host energy to a job. Use the signed execution export and
+the operator admission process for those decisions. No raw node details, upstream
+response bodies or credentials are written to the report.
