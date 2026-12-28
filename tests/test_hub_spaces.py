@@ -151,7 +151,7 @@ class SinkDerivationTests(unittest.TestCase):
         self.assertEqual(sink.derive_sources(None), ())
 
     def test_unusable_observation_files_load_as_none(self):
-        valid = {"schema": sink.HUB_SPACES_SCHEMA, "observation": {"observed_at": "x"}, "spaces": ["SZLHOLDINGS/counsel"]}
+        valid = refresh.derive(synthetic_inventory(["SZLHOLDINGS/counsel"]))
         broken = {
             "not json": "{",
             "wrong schema": json.dumps(dict(valid, schema="other/v1")),

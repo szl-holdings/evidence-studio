@@ -23,6 +23,7 @@ import json
 import re
 import sys
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,17 @@ def derive(inventory: Any, url: str = INVENTORY_URL) -> dict[str, Any]:
     observed_at = inventory.get("observed_at")
     if not isinstance(observed_at, str) or ISO_UTC.fullmatch(observed_at) is None:
         raise InventoryError("inventory observed_at is not an ISO-8601 UTC timestamp")
+    try:
+        observed = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise InventoryError("inventory observed_at is not a valid calendar timestamp") from error
+    if observed > datetime.now(timezone.utc):
+        raise InventoryError("inventory observed_at is in the future")
+    if inventory.get("observation_mode") != "UNAUTHENTICATED_PUBLIC_API_SNAPSHOT":
+        raise InventoryError("inventory is not a public API snapshot")
+    boundaries = inventory.get("claim_boundaries")
+    if not isinstance(boundaries, dict) or boundaries.get("private_assets") != "NOT_OBSERVED":
+        raise InventoryError("inventory must mark private assets NOT_OBSERVED")
     reported = inventory.get("content_sha256")
     if reported != content_sha256(inventory):
         raise InventoryError("inventory content_sha256 does not match its content")

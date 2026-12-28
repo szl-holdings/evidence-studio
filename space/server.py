@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -25,6 +26,7 @@ MAX_REQUEST_BYTES = 16384
 
 HUB_SPACES = Path(__file__).with_name("hub_spaces.json")
 HUB_SPACES_SCHEMA = "evidence-studio.hub-spaces/v1"
+ISO_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z")
 
 # Candidate packet sources and their class. This is policy: which Spaces may
 # send packets. Existence is evidence: a candidate is a source only while the
@@ -55,9 +57,32 @@ def load_observation(path: Path = HUB_SPACES) -> dict | None:
     observation = data.get("observation")
     if not isinstance(spaces, list) or not all(isinstance(s, str) for s in spaces):
         return None
-    if not isinstance(observation, dict) or not isinstance(observation.get("observed_at"), str):
+    if spaces != sorted(set(spaces)) or any(not s.startswith("SZLHOLDINGS/") or s == "SZLHOLDINGS/" for s in spaces):
         return None
-    return {"observed_at": observation["observed_at"], "spaces": frozenset(spaces)}
+    if data.get("generated_by") != "scripts/refresh_hub_spaces.py" or not isinstance(observation, dict):
+        return None
+    expected = {
+        "url": "https://a11oy.net/public-inventory.json",
+        "inventory_schema": "szl.public-hf-inventory/v4",
+        "observation_mode": "UNAUTHENTICATED_PUBLIC_API_SNAPSHOT",
+        "private_assets": "NOT_OBSERVED",
+    }
+    if any(observation.get(key) != value for key, value in expected.items()):
+        return None
+    digest = observation.get("content_sha256")
+    timestamp = observation.get("observed_at")
+    if not isinstance(digest, str) or HEX64.fullmatch(digest) is None:
+        return None
+    if not isinstance(timestamp, str) or ISO_UTC.fullmatch(timestamp) is None:
+        return None
+    try:
+        observed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if observed > datetime.now(timezone.utc):
+        return None
+    # No expiry policy: membership is historical, not a current availability probe.
+    return {"observed_at": timestamp, "spaces": frozenset(spaces)}
 
 
 def derive_sources(observation: dict | None) -> tuple[dict, ...]:
@@ -154,7 +179,7 @@ def merge(packet: str, evidence: str, prev: str, calibration: dict | None = None
             "bind": "BIND_AS_A11OY_PACKAGE",
             "flagship": "a11oy",
             "prev_hash": head,
-            "note": "One writer. Source Space stays listed. Hash is tamper-evident, not a signature.",
+            "note": "One writer. Source Space was listed in the recorded observation; current availability is unverified. Hash is tamper-evident, not a signature.",
         }
         if calibration is not None:
             body["abstention_calibration"] = calibration
