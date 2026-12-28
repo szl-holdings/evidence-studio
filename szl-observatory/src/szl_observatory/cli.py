@@ -27,9 +27,8 @@ def main() -> None:
     elif args.command == "export":
         args.path.write_text(snapshot_to_json(load_snapshot()), encoding="utf-8")
     else:
-        now = load_snapshot().generated_at
         metrics = collect_github_org() + collect_huggingface_org() + load_cloudflare_export(args.cloudflare_export)
-        snapshot = Snapshot(generated_at=now, metrics=metrics,
+        snapshot = Snapshot(metrics=metrics,
                             provenance=["https://github.com/szl-holdings", "https://huggingface.co/SZLHOLDINGS", "https://dash.cloudflare.com/"])
         args.path.write_text(snapshot_to_json(snapshot), encoding="utf-8")
 
