@@ -1,7 +1,7 @@
 """Bounded live collectors for the three source systems.
 
 Collectors use credentials only from environment variables and return normalized
-metrics with the exact API URL used as evidence. Cloudflare collection accepts an
+metrics with a provider reference and reader scope. Cloudflare collection accepts an
 export because its analytics schema and account scope are deployment-specific.
 """
 
@@ -11,62 +11,97 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import quote
+
+import httpx
 
 from .models import Metric
 
+MAX_PAGES = 100
 
-def _get_json(url: str, token: str | None = None) -> Any:
-    hostname = (urlparse(url).hostname or "").lower()
-    is_github = hostname == "github.com" or hostname.endswith(".github.com")
-    headers = {"Accept": "application/vnd.github+json" if is_github else "application/json"}
+
+def _inventory(url: httpx.URL, token: str | None, org: str, *, github: bool) -> dict:
+    """Count each provider identity once within this namespace and resource kind."""
+    headers = {"Accept": "application/vnd.github+json" if github else "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    request = Request(url, headers=headers)
-    with urlopen(request, timeout=20) as response:  # noqa: S310 - URL is operator configured
-        return json.loads(response.read().decode("utf-8"))
+    seen: set[httpx.URL] = set()
+    members: dict[int | str, bool] = {}
+    page = url
+    with httpx.Client(timeout=20, follow_redirects=False) as client:
+        for _ in range(MAX_PAGES):
+            # Follow only a provider continuation for the original collection.
+            if (page.copy_with(query=None) != url.copy_with(query=None)
+                    or page in seen or page.fragment or page.userinfo):
+                raise ValueError("invalid or repeated inventory continuation")
+            fixed = ("type",) if github else ("author",)
+            if any(page.params.get_list(k) != url.params.get_list(k) for k in fixed):
+                raise ValueError("inventory scope changed during pagination")
+            seen.add(page)
+            response = client.get(page, headers=headers)
+            response.raise_for_status()
+            rows = response.json()
+            if not isinstance(rows, list):
+                raise ValueError("invalid provider inventory")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise ValueError("invalid inventory member")
+                key = row.get("id")
+                if github:
+                    archived = row.get("archived")
+                    owner = row.get("owner")
+                    if (type(key) is not int or key <= 0 or type(archived) is not bool
+                            or not isinstance(owner, dict)
+                            or str(owner.get("login", "")).casefold() != org.casefold()):
+                        raise ValueError("invalid GitHub repository identity or state")
+                else:
+                    archived = False
+                    if (not isinstance(key, str) or key.count("/") != 1
+                            or key.split("/")[0].casefold() != org.casefold()
+                            or not key.split("/")[1].strip()):
+                        raise ValueError("invalid Hub namespace or asset identity")
+                if key in members and members[key] != archived:
+                    raise ValueError("conflicting inventory states")
+                members[key] = archived
+            link = response.links.get("next")
+            if link is None:
+                return members
+            if not link.get("url"):
+                raise ValueError("inventory continuation missing URL")
+            page = page.join(link["url"])
+    raise ValueError("inventory pagination budget exceeded")
 
 
 def collect_github_org(org: str = "szl-holdings", token: str | None = None) -> list[Metric]:
     token = token or os.getenv("GITHUB_TOKEN")
-    observed = datetime.now(timezone.utc)
-    repos: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        url = f"https://api.github.com/orgs/{org}/repos?{urlencode({'per_page': 100, 'page': page, 'type': 'all'})}"
-        batch = _get_json(url, token)
-        if not isinstance(batch, list):
-            raise ValueError("GitHub repository response must be a list")
-        repos.extend(item for item in batch if isinstance(item, dict))
-        if len(batch) < 100:
-            break
-        page += 1
-    evidence = f"https://github.com/orgs/{org}/repositories"
-    active = sum(not bool(repo.get("archived")) for repo in repos)
-    archived = len(repos) - active
-    base = {"source": "github", "observed_at": observed, "status": "observed", "evidence_url": evidence}
+    url = httpx.URL(f"https://api.github.com/orgs/{quote(org, safe='')}/repos",
+                    params={"per_page": 100, "page": 1, "type": "all"})
+    members = _inventory(url, token, org, github=True)
+    archived = sum(members.values())
+    scope = "authenticated" if token else "anonymous"
+    base = {"source": "github", "observed_at": datetime.now(timezone.utc), "status": "observed",
+            "evidence_url": f"https://github.com/orgs/{org}/repositories",
+            "note": f"Distinct repository IDs visible to the {scope} reader."}
     return [
-        Metric(name="repositories", value=len(repos), unit="count", **base),
-        Metric(name="active_repositories", value=active, unit="count", **base),
+        Metric(name="repositories", value=len(members), unit="count", **base),
+        Metric(name="active_repositories", value=len(members) - archived, unit="count", **base),
         Metric(name="archived_repositories", value=archived, unit="count", **base),
     ]
 
 
 def collect_huggingface_org(org: str = "SZLHOLDINGS", token: str | None = None) -> list[Metric]:
     token = token or os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN")
-    observed = datetime.now(timezone.utc)
+    scope = "authenticated" if token else "anonymous"
     results: list[Metric] = []
     for kind in ("models", "datasets", "spaces"):
-        url = f"https://huggingface.co/api/{kind}?{urlencode({'author': org, 'limit': 100, 'full': 'false'})}"
-        data = _get_json(url, token)
-        if not isinstance(data, list):
-            raise ValueError(f"Hugging Face {kind} response must be a list")
+        url = httpx.URL(f"https://huggingface.co/api/{kind}",
+                        params={"author": org, "limit": 100, "full": "false"})
+        members = _inventory(url, token, org, github=False)
         results.append(Metric(
-            name=kind, value=len(data), unit="count", source="huggingface", observed_at=observed,
-            status="observed", evidence_url=f"https://huggingface.co/{org}",
-            note="Bounded public API count; pagination must be enabled if the result reaches the limit.",
+            name=kind, value=len(members), unit="count", source="huggingface",
+            observed_at=datetime.now(timezone.utc), status="observed",
+            evidence_url=f"https://huggingface.co/{org}",
+            note=f"Distinct {kind} visible to the {scope} reader across all returned pages.",
         ))
     return results
 
