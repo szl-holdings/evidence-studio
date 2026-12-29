@@ -120,8 +120,8 @@ persistent mounted volume, initialize its database once, then set
 ```bash
 python -m space.durable_ledger --init /mounted/volume/evidence-studio.sqlite3
 python -m space.durable_ledger --verify /mounted/volume/evidence-studio.sqlite3
-EVIDENCE_STUDIO_LEDGER_DB=/mounted/volume/evidence-studio.sqlite3 \
-EVIDENCE_STUDIO_WRITE_TOKEN=<secret-from-manager> python -m space.server
+# Supply EVIDENCE_STUDIO_WRITE_TOKEN via the deployment secret manager.
+EVIDENCE_STUDIO_LEDGER_DB=/mounted/volume/evidence-studio.sqlite3 python -m space.server
 ```
 
 Bootstrap refuses an existing file. If one-time initialization fails and leaves
