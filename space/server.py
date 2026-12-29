@@ -15,6 +15,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 try:
+    from .durable_ledger import DurableLedger, IdempotencyConflict, LedgerUnavailable
+except ImportError:
+    from durable_ledger import DurableLedger, IdempotencyConflict, LedgerUnavailable
+
+try:
     from .calibration import validate_abstention_calibration
 except ImportError:
     from calibration import validate_abstention_calibration
@@ -100,6 +105,17 @@ SOURCES = derive_sources(OBSERVATION)
 KNOWN = {s["id"]: s for s in SOURCES}
 LEDGER: list[dict] = []
 _LEDGER_LOCK = threading.Lock()
+IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+def _store() -> DurableLedger | None:
+    path = os.environ.get("EVIDENCE_STUDIO_LEDGER_DB")
+    return DurableLedger(path) if path else None
+
+
+def _ledger_snapshot() -> list[dict]:
+    store = _store()
+    return store.snapshot() if store else list(LEDGER)
 
 
 def _sha256(payload: dict) -> str:
@@ -132,59 +148,74 @@ def _blocked(packet: str, prev_hash: str, note: str) -> dict:
     return body
 
 
-def merge(packet: str, evidence: str, prev: str, calibration: dict | None = None) -> dict:
+def _decide_merge(
+    packet: str, evidence: str, prev: str, calibration: dict | None, head: str
+) -> tuple[dict, bool]:
     key = (packet or "").strip()
     src = KNOWN.get(key)
-
-    with _LEDGER_LOCK:
-        head = _head_hash()
-        requested = prev
-        if not isinstance(requested, str):
-            return _blocked(key, head, "Invalid prev_hash. Expected a string.")
-        if requested:
-            if HEX64.fullmatch(requested) is None:
-                return _blocked(
-                    key,
-                    head,
-                    "Invalid prev_hash. Expected canonical lowercase sha256 hex.",
-                )
-            if requested != head:
-                return _blocked(
-                    key,
-                    head,
-                    "prev_hash does not match the authoritative ledger head. Fail closed.",
-                )
-
-        if src is None:
+    requested = prev
+    if not isinstance(requested, str):
+        return _blocked(key, head, "Invalid prev_hash. Expected a string."), False
+    if requested:
+        if HEX64.fullmatch(requested) is None:
             return _blocked(
                 key,
                 head,
-                "Unknown packet. Fail closed. This sink does not mint sources.",
-            )
+                "Invalid prev_hash. Expected canonical lowercase sha256 hex.",
+            ), False
+        if requested != head:
+            return _blocked(
+                key, head, "prev_hash does not match the authoritative ledger head. Fail closed."
+            ), False
+    if src is None:
+        return _blocked(
+            key, head, "Unknown packet. Fail closed. This sink does not mint sources."
+        ), False
+    body = {
+        "id": str(uuid.uuid4()),
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "organ": "circulatory",
+        "action": "merge",
+        "decision": "ALLOW",
+        "packet": src["id"],
+        "hub": src["hub"],
+        "class": src["class"],
+        "evidence": (evidence or "")[:480],
+        "honesty_tier": "STRUCTURAL-ONLY",
+        "lambda_status": "Conjecture 1",
+        "energy": None,
+        "signer": "UNSIGNED-honest",
+        "bind": "BIND_AS_A11OY_PACKAGE",
+        "flagship": "a11oy",
+        "prev_hash": head,
+        "note": "One writer. Source Space was listed in the recorded observation; current availability is unverified. Hash is tamper-evident, not a signature.",
+    }
+    if calibration is not None:
+        body["abstention_calibration"] = calibration
+    body["hash"] = _sha256(body)
+    return body, True
 
-        body = {
-            "id": str(uuid.uuid4()),
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "organ": "circulatory",
-            "action": "merge",
-            "decision": "ALLOW",
-            "packet": src["id"],
-            "hub": src["hub"],
-            "class": src["class"],
-            "evidence": (evidence or "")[:480],
-            "honesty_tier": "STRUCTURAL-ONLY",
-            "lambda_status": "Conjecture 1",
-            "energy": None,
-            "signer": "UNSIGNED-honest",
-            "bind": "BIND_AS_A11OY_PACKAGE",
-            "flagship": "a11oy",
-            "prev_hash": head,
-            "note": "One writer. Source Space was listed in the recorded observation; current availability is unverified. Hash is tamper-evident, not a signature.",
-        }
-        if calibration is not None:
-            body["abstention_calibration"] = calibration
-        body["hash"] = _sha256(body)
-        LEDGER.append(body)
+
+def merge(
+    packet: str, evidence: str, prev: str, calibration: dict | None = None,
+    *, idempotency_key: str | None = None,
+) -> dict:
+    store = _store()
+    if store:
+        if idempotency_key is None:
+            raise LedgerUnavailable("durable merge requires an idempotency key")
+        request_digest = _sha256({
+            "packet": packet, "evidence": evidence, "prev_hash": prev,
+            "abstention_calibration": calibration,
+        })
+        return store.transact(
+            idempotency_key, request_digest,
+            lambda head: _decide_merge(packet, evidence, prev, calibration, head),
+        )
+    with _LEDGER_LOCK:
+        body, append = _decide_merge(packet, evidence, prev, calibration, _head_hash())
+        if append:
+            LEDGER.append(body)
         return body.copy()
 
 
@@ -213,6 +244,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, HTML.read_bytes(), "text/html; charset=utf-8")
             return
         if path in ("/health", "/healthz"):
+            try:
+                ledger_count = len(_ledger_snapshot())
+                ledger_status = "AVAILABLE"
+            except LedgerUnavailable:
+                ledger_count = None
+                ledger_status = "UNAVAILABLE"
             self._send(
                 200,
                 json.dumps(
@@ -223,7 +260,12 @@ class Handler(BaseHTTPRequestHandler):
                         "writer": "one",
                         "packets": len(SOURCES),
                         "sources_observed_at": OBSERVATION["observed_at"] if OBSERVATION else None,
-                        "ledger": len(LEDGER),
+                        "ledger": ledger_count,
+                        "ledger_status": ledger_status,
+                        "ledger_storage": (
+                            "SQLITE_SINGLE_NODE" if os.environ.get("EVIDENCE_STUDIO_LEDGER_DB")
+                            else "PROCESS_LOCAL_DEMO"
+                        ),
                         "lambda_status": "Conjecture 1",
                         "energy": None,
                     }
@@ -235,7 +277,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(list(SOURCES)).encode(), "application/json")
             return
         if path == "/api/ledger":
-            self._send(200, json.dumps(LEDGER[-50:]).encode(), "application/json")
+            try:
+                records = _ledger_snapshot()
+            except LedgerUnavailable:
+                self._send(503, b'{"error":"LEDGER_UNAVAILABLE"}', "application/json")
+                return
+            self._send(200, json.dumps(records[-50:]).encode(), "application/json")
             return
         self._send(404, b"not found", "text/plain")
 
@@ -315,12 +362,37 @@ class Handler(BaseHTTPRequestHandler):
             if not cal_ok:
                 reject(400, "INVALID_ABSTENTION_CALIBRATION: " + cal_reason)
                 return
-        rec = merge(data.get("packet", ""), data.get("evidence", ""), data.get("prev_hash", ""), calibration)
+        idempotency_key = None
+        if os.environ.get("EVIDENCE_STUDIO_LEDGER_DB"):
+            keys = self.headers.get_all("Idempotency-Key", [])
+            if not keys:
+                reject(428, "IDEMPOTENCY_KEY_REQUIRED")
+                return
+            if len(keys) != 1 or IDEMPOTENCY_KEY.fullmatch(keys[0]) is None:
+                reject(400, "INVALID_IDEMPOTENCY_KEY")
+                return
+            idempotency_key = keys[0]
+        try:
+            rec = merge(
+                data.get("packet", ""), data.get("evidence", ""),
+                data.get("prev_hash", ""), calibration, idempotency_key=idempotency_key,
+            )
+        except IdempotencyConflict:
+            reject(409, "IDEMPOTENCY_CONFLICT")
+            return
+        except LedgerUnavailable:
+            reject(503, "LEDGER_UNAVAILABLE")
+            return
         self._send(200, json.dumps(rec).encode(), "application/json")
 
 
 def main() -> None:
     port = int(os.environ.get("PORT", "7860"))
+    store = _store()
+    if store:
+        # A missing or corrupt volume must stop the service before it can
+        # acknowledge a write or display a misleading empty chain.
+        store.snapshot()
     httpd = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     if OBSERVATION is None:
         print("evidence-studio: %s missing or invalid; 0 sources, every packet fails closed"

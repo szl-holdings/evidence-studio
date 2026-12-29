@@ -110,6 +110,51 @@ coordinate multiple processes or provide durable storage. Authentication and
 ancestry are both checked before an accepted append. The HTTP contract and
 receipt hash format are unchanged; direct non-string ancestry also fails closed.
 
+### Opt-in single-node SQLite ledger candidate
+
+The default remains the process-local demo. For processes sharing one
+**trusted local POSIX filesystem with working SQLite locks**, provision a
+persistent mounted volume, initialize its database once, then set
+`EVIDENCE_STUDIO_LEDGER_DB` to that **absolute file path**:
+
+```bash
+python -m space.durable_ledger --init /mounted/volume/evidence-studio.sqlite3
+python -m space.durable_ledger --verify /mounted/volume/evidence-studio.sqlite3
+# Supply EVIDENCE_STUDIO_WRITE_TOKEN via the deployment secret manager.
+EVIDENCE_STUDIO_LEDGER_DB=/mounted/volume/evidence-studio.sqlite3 python -m space.server
+```
+
+Bootstrap refuses an existing file. If one-time initialization fails and leaves
+an empty or partial file, keep serving stopped, inspect it, and recover it
+through an operator-controlled procedure; the server will not overwrite it.
+
+The serving process **never creates a missing database**, falls back to RAM,
+or acknowledges a write when configured storage is unavailable. It verifies
+the full chain at startup and on reads/writes, uses a SQLite immediate
+transaction to serialize head checks and inserts, and commits before returning
+a successful response. Its DELETE journal with synchronous EXTRA is a
+single-node durability setting, not proof of a provider's volume guarantees.
+An invalid or disappeared database returns `LEDGER_UNAVAILABLE` (503) for
+ledger reads/writes. `/healthz` remains liveness and reports
+`ledger_storage=SQLITE_SINGLE_NODE`, `ledger_status`, and a null count when
+storage is unavailable; neither label is a production readiness certificate.
+
+In this mode, authenticated `POST /api/merge` additionally requires exactly
+one `Idempotency-Key` header (1–128 ASCII letters, digits, `._:-`, starting
+with a letter or digit). Missing is 428; malformed/duplicated is 400. A replay
+of the same key and request returns the original receipt, even after restart;
+reuse with different request data returns 409. Blocked decisions do not append
+or reserve keys. The default demo mode retains its existing HTTP contract and
+does **not** gain idempotency or restart durability.
+Never put the writer token or confidential evidence into the public ledger.
+
+**Not yet production-qualified:** a default Hugging Face Space container disk
+is ephemeral; setting this path inside it does not make receipts persistent.
+A separately provisioned storage volume with tested file locking, backup and
+restore, independent authentication, external head anchoring for rollback
+detection, and protected deployment/source readback are still needed. This
+mode does not sign receipts or prove that submitted evidence is true.
+
 Estate on Hugging Face: models, datasets and Spaces are published under the [SZLHOLDINGS](https://huggingface.co/SZLHOLDINGS) org.
 
 ## What this is NOT
