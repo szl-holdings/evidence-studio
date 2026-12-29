@@ -26,6 +26,7 @@ class StagedServerClosure(unittest.TestCase):
             shutil.copyfile(source_path, destination_path)
             copied[source] = destination_path
         self.assertIn("space/server.py", copied)
+        self.assertIn("space/durable_ledger.py", copied)
         self.assertIn("space/calibration.py", copied)
         self.assertIn("space/index.html", copied)
         self.assertIn("space/hub_spaces.json", copied)
@@ -34,7 +35,7 @@ class StagedServerClosure(unittest.TestCase):
     def test_staged_standalone_import_and_health_do_not_use_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             self.stage_docker_copy_files(directory)
-            # No PYTHONPATH: only the staged directory supplies server and calibration.
+            # No PYTHONPATH: only the staged directory supplies server and dependencies.
             env = dict(os.environ)
             env.pop("PYTHONPATH", None)
             probe = r'''
@@ -43,10 +44,12 @@ import os
 import subprocess
 import sys
 import threading
+import tempfile
 from http.client import HTTPConnection
 from pathlib import Path
 
 import server
+from durable_ledger import DurableLedger
 
 assert Path(server.__file__).parent == Path.cwd()
 assert server.validate_abstention_calibration.__module__ == "calibration"
@@ -66,6 +69,16 @@ finally:
     httpd.server_close()
     thread.join(timeout=10)
 assert not thread.is_alive()
+
+with tempfile.TemporaryDirectory() as volume:
+    db = Path(volume) / "ledger.sqlite3"
+    DurableLedger.initialize(db)
+    os.environ["EVIDENCE_STUDIO_LEDGER_DB"] = str(db)
+    first = server.merge("counsel", "synthetic", "", idempotency_key="staged-1")
+    assert first["decision"] == "ALLOW", first
+    assert DurableLedger(db).snapshot() == [first]
+    assert server.merge("counsel", "synthetic", "", idempotency_key="staged-1") == first
+    del os.environ["EVIDENCE_STUDIO_LEDGER_DB"]
 
 missing = Path("missing-staged-server")
 missing.mkdir()
@@ -87,3 +100,4 @@ print("STAGED_SERVER_IMPORT_AND_HEALTH_OK")
 
 if __name__ == "__main__":
     unittest.main()
+
