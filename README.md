@@ -124,6 +124,10 @@ EVIDENCE_STUDIO_LEDGER_DB=/mounted/volume/evidence-studio.sqlite3 \
 EVIDENCE_STUDIO_WRITE_TOKEN=<secret-from-manager> python -m space.server
 ```
 
+Bootstrap refuses an existing file. If one-time initialization fails and leaves
+an empty or partial file, keep serving stopped, inspect it, and recover it
+through an operator-controlled procedure; the server will not overwrite it.
+
 The serving process **never creates a missing database**, falls back to RAM,
 or acknowledges a write when configured storage is unavailable. It verifies
 the full chain at startup and on reads/writes, uses a SQLite immediate

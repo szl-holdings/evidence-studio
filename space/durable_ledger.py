@@ -30,7 +30,7 @@ class LedgerUnavailable(RuntimeError):
 
 
 class IdempotencyConflict(ValueError):
-    """A request key was previously used for different request bytes."""
+    """A request key was previously used for different canonical request fields."""
 
 
 def _canonical(value: dict) -> str:
